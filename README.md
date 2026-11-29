@@ -1,4 +1,6 @@
-# strands-pg
+# strands-pgsql-agent-framework
+
+The Python package is `strands-pg`.
 
 Postgres-backed primitives for building purpose-built Strands agents.
 
