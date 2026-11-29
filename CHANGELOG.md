@@ -1,6 +1,97 @@
 # CHANGELOG
 
 
+## v0.10.0 (2026-11-29)
+
+### Documentation
+
+- Record that breaking changes need a BREAKING CHANGE footer
+  ([`73f1dd1`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/73f1dd19856294e8ad37e179e13d95ae7fa46830))
+
+v0.9.0 was committed as `feat(memory)!:` on the belief that the `!` alone would file it under
+  Breaking Changes in the generated changelog. It didn't — it landed under Features, and the release
+  notes needed a hand-written banner to say the delete signature changed.
+
+python-semantic-release uses `!` for the bump classification but renders the Breaking Changes
+  section from the text of a `BREAKING CHANGE:` footer. No footer, no description, no section.
+
+What makes this worth a comment rather than a mental note: the omission is invisible. With
+  major_on_zero = false, a breaking change and a plain feat: both produce a minor bump, so the
+  version number can't reveal that the marker under-reported. Nothing fails, nothing warns, and the
+  changelog quietly says "Features".
+
+Also corrects the bump legend in release.yml, which still claimed `feat! / BREAKING:` produces a
+  major — untrue since major_on_zero = false landed in the same release.
+
+No code change; the pre-1.0 minor-bump policy is unchanged.
+
+- Verify the psr claims instead of asserting them
+  ([`aa47089`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/aa4708926cc6bd4a8310c15a00113f5b1e8c1f71))
+
+Review of the previous commit caught that it asserted a mechanism in a document whose entire purpose
+  is correcting an asserted mechanism. Claim 1 — that `!` drives the bump — was unverified when
+  written. Pre-1.0 with major_on_zero = false, `!` and a plain feat: both yield a minor bump, so
+  v0.9.0's version number was equally consistent with the parser ignoring `!` entirely. It happens
+  to be right. That was luck, not method.
+
+Tested on a scratch repo against psr 9.21.0, the pinned version:
+
+feat(x)!: -> Features only feat(x)!: + BREAKING CHANGE: -> Features AND Breaking Changes feat(x)!:,
+  major_on_zero = true -> 1.0.0 hand-edited CHANGELOG.md -> overwritten on regeneration
+
+Results recorded in the comment with the version they were observed against, so the next person
+  doesn't redo the experiment and so the claim decays honestly if psr changes.
+
+The third test also corrects an imprecision: the footer does not move the commit out of Features, it
+  adds a Breaking Changes entry alongside it. The previous wording implied otherwise, which in a
+  note about this tool's exact behavior is the thing worth getting right.
+
+uv.lock's 0.8.0 -> 0.9.0 line is kept: it's a correction, not a change. It recurs because the
+  release commit bumps pyproject.toml without re-locking. Fixing that properly means running `uv
+  lock` from psr's build_command and adding uv.lock to assets, which needs uv present in the release
+  job — not something to land untested in a docs PR.
+
+### Features
+
+- **memory-tools**: Add manage=True for list/update/forget tools
+  ([#7](https://github.com/peterb154/strands-pgsql-agent-framework/pull/7),
+  [`7e8d0c5`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/7e8d0c5a87bc6bb809ab9ca508b14625b6550f09))
+
+Closes #6. The store primitives landed in v0.9.0; this is the agent-facing half, and the last piece
+  of mealie-agent#15.
+
+memory_tools(namespace=..., manage=True) adds list_memories, update_memory and forget_memory
+  alongside remember/recall, each closing over the same namespace. Composes with the multi-scope
+  form, where they take the existing suffix convention: list_memories_household,
+  update_memory_personal, and so on.
+
+Off by default. An agent with no curation surface shouldn't carry three extra tool definitions in
+  its context, and deletion shouldn't appear on an agent that was never meant to have it.
+
+Why this belongs in the framework rather than downstream: every agent wanting a forget tool has been
+  hand-rolling the store call against its own namespace, and the author has to independently
+  re-derive that the delete must be scoped. That's how #3 was found. Here the namespace is closed
+  over at build time, and PgMemoryStore.delete/.update both require namespace: str, so a tool that
+  failed to pass one raises rather than reaching across tenants.
+
+Not-found and wrong-tenant render the identical message. The store returns False for both, and
+  distinguishing them would confirm that an id exists in someone else's namespace — an existence
+  oracle over sequential ids that every listing prints.
+
+Docstrings steer the model toward update over forget, which was mealie-agent#15's actual finding:
+  asked to fix the wording of a note, the agent reached for edit, found no edit tool, and degraded
+  into delete + re-add. update_memory is described as the tool for "should still exist but say
+  something different"; forget_memory is reserved for "shouldn't exist at all".
+
+list_memories renders created_at so the model can tell standing facts from recent ones, and
+  distinguishes "no notes" from "no more notes" so paging past the end doesn't read as an empty
+  namespace.
+
+Tests exercise the tool callables an agent would actually invoke rather than the store underneath,
+  since the risk being covered is a tool forgetting to thread its namespace through. Includes the #3
+  property at the tool layer: bob's tools, holding alice's id, can't read, edit or delete her note.
+
+
 ## v0.9.0 (2026-07-26)
 
 ### Continuous Integration
