@@ -178,7 +178,10 @@ sequenceDiagram
 
 - `make_app(agent_factory)` — a FastAPI factory with `/health`, `/chat`, and
   optional `/prompts` endpoints. Convenience, not essence. Skip it if you have
-  your own HTTP layer. Two additional opt-in features:
+  your own HTTP layer. `/prompts` needs `Authorization: Bearer
+  $PROMPTS_ADMIN_TOKEN` and isn't registered at all without that env var;
+  `/docs` and `/openapi.json` are off unless `STRANDS_PG_DOCS=1`. Two
+  additional opt-in features:
     - `make_app(..., deploy=True)` adds `POST /api/deploy` — writes a trigger
       file that a host-side systemd unit picks up. See "Deploy architecture"
       below.
