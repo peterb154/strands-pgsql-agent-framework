@@ -180,11 +180,8 @@ sequenceDiagram
   optional `/prompts` endpoints. Convenience, not essence. Skip it if you have
   your own HTTP layer. `/prompts` needs `Authorization: Bearer
   $PROMPTS_ADMIN_TOKEN` and isn't registered at all without that env var;
-  `/docs` and `/openapi.json` are off unless `STRANDS_PG_DOCS=1`. Two
-  additional opt-in features:
-    - `make_app(..., deploy=True)` adds `POST /api/deploy` — writes a trigger
-      file that a host-side systemd unit picks up. See "Deploy architecture"
-      below.
+  `/docs` and `/openapi.json` are off unless `STRANDS_PG_DOCS=1`. An opt-in
+  email feature:
     - `from strands_pg.agentmail import attach_email_webhook` — adds a
       `POST /api/webhook/email` handler with allowlist + echo-loop guards
       + prompt-injection for reply-via-MCP. See "Email agents" below.
@@ -296,39 +293,45 @@ Two worked examples live in the repo:
 
 ## Deploy architecture
 
-Every strands-pg agent ends up needing a "git push → rebuild on the LXC"
-webhook. We learned the hard way not to run that orchestration from
-inside the container being rebuilt — docker kills the orchestrator
-mid-command. The framework's default is **host-side orchestration**:
+Every strands-pg agent ends up needing "merge to main → rebuild on the
+LXC". We learned the hard way not to run that from inside the container
+being rebuilt: docker kills the orchestrator mid-command. So the host
+**polls** GitHub instead:
 
 ```text
- agent container              LXC host
- ----------------             -------------------------------------
- POST /api/deploy             <agent>-deploy.path (systemd)
-   └► writes timestamp ────►  (PathModified on .deploy-trigger)
-      to .deploy-trigger               │
-      (via bind mount)                 ▼
-                             <agent>-deploy.service
-                               └► /opt/<agent>/deploy.sh
-                                   git pull
-                                   docker compose up -d --build
-                               (runs on HOST, survives rebuild)
+ LXC host
+ -------------------------------------------
+ <agent>-autodeploy.timer (every 2 min)
+   └► <agent>-autodeploy.service
+        └► /opt/<agent>/deploy/autodeploy.sh
+             git fetch; origin/main moved since last good deploy?
+             git merge --ff-only
+             GIT_SHA=… docker compose up -d --build
+             docker image prune / builder prune
+             record commit in /var/lib/<agent>-deployed
+        (runs on HOST, survives rebuild)
 ```
 
-**Enable it** by passing `deploy=True` to `make_app(...)` and setting
-two env vars in `.env`:
+No webhook, no token, nothing listening. A failed build leaves the
+state file alone, so the next tick retries it.
 
-```text
-DEPLOY_TOKEN=a-long-random-bearer-token
-DEPLOY_TRIGGER=/opt/<your-agent>/.deploy-trigger
-```
+**Enable it:** `bootstrap-lxc.sh` installs the units from
+`templates/agent/systemd/*.in`, substituted at install time so two agents
+on the same host get distinct unit names
+(e.g. `camping-db-autodeploy.timer` vs `mealie-autodeploy.timer`). Start
+the timer once `.env` is in place:
+`systemctl start <agent>-autodeploy.timer`. Its first run builds and
+starts the stack (no state file yet), so there's no separate
+`docker compose up` step.
 
-The systemd units are installed by `bootstrap-lxc.sh` from templates in
-`templates/agent/systemd/*.in` — substituted at install time so two
-agents on the same host get distinct unit names
-(e.g. `camping-db-deploy.service` vs `mealie-deploy.service`).
+**Deploy now** instead of waiting: `systemctl start <agent>-autodeploy`.
+**Debug a deploy:** `journalctl -u <agent>-autodeploy -n 100`.
 
-**Debug a deploy:** `journalctl -u <agent>-deploy.service -n 100`.
+**Migrating from `deploy=True`** (removed in v0.11.0, #8): drop `deploy=True`
+from `make_app(...)`, delete `DEPLOY_TOKEN`/`DEPLOY_TRIGGER` from `.env`,
+`systemctl disable --now <agent>-deploy.path` and remove the old
+`<agent>-deploy.{path,service}` units, then copy in `deploy/autodeploy.sh`
+and the autodeploy units from the template.
 
 **Anti-pattern to avoid:** mounting `/var/run/docker.sock` into the
 agent container so it can run `docker compose` itself. Gives any process
@@ -363,7 +366,7 @@ def build_agent(
         session_manager=PgSessionManager(session_id=session_id),
     )
 
-app = make_app(build_agent, prompt_store=prompts, deploy=True)
+app = make_app(build_agent, prompt_store=prompts)
 attach_email_webhook(
     app,
     build_agent=build_agent,
@@ -790,8 +793,10 @@ for an idempotent patch-script pattern that survives NPM UI edits.
 
 **Commit SHA in `/api/health` needs a rebuild, not just a restart.** If
 you pass `health_info=lambda: {"commit": os.environ["GIT_SHA"]}` to
-`make_app`, the value comes from a docker build arg that deploy.sh sets
-before `docker compose up -d --build`. A `docker restart` without
+`make_app`, the value comes from a docker build arg that autodeploy.sh sets
+before `docker compose up -d --build`. The template's compose file doesn't
+declare it: add `args: [GIT_SHA]` under the agent's `build:` and an
+`ARG GIT_SHA` / `ENV GIT_SHA=$GIT_SHA` pair in its Dockerfile. A `docker restart` without
 `--build` keeps the old SHA. Use `commit_sha()` as a fallback when you
 bind-mount the repo into the container — it reads `.git/HEAD` off the
 mount.

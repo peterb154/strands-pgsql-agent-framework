@@ -13,7 +13,6 @@ import inspect
 import logging
 import os
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -102,7 +101,6 @@ def make_app(
     cache_agents: bool = True,
     title: str = "strands-pg agent",
     prompt_store: PgPromptStore | None = None,
-    deploy: bool = False,
     auth_verifier: AuthVerifier | None = None,
     health_info: Callable[[], dict[str, Any]] | None = None,
     health_path: str = "/health",
@@ -118,16 +116,6 @@ def make_app(
 
     ``/docs``, ``/redoc`` and ``/openapi.json`` are off unless
     ``STRANDS_PG_DOCS=1``.
-
-    ``deploy``: if True, registers a ``POST /api/deploy`` endpoint that
-    writes a timestamp to ``$DEPLOY_TRIGGER`` (default
-    ``/opt/<agent>/.deploy-trigger``). Pair with the host-side systemd
-    units installed by ``bootstrap-lxc.sh`` — a ``.path`` unit watches the
-    trigger file and fires a ``.service`` unit that runs ``deploy.sh`` on
-    the host. Orchestrating from outside the container is critical: a
-    rebuild kills the container, which would kill any in-container
-    orchestrator mid-command. Auth via ``DEPLOY_TOKEN`` env var as a
-    bearer token.
 
     ``auth_verifier``: opt-in per-request auth for ``/chat`` and
     ``/chat/stream``. A callable ``(token: str) -> dict | None``:
@@ -279,9 +267,6 @@ def make_app(
     if prompt_store is not None:
         _register_prompt_endpoints(app, prompt_store, invalidate_agents)
 
-    if deploy:
-        _register_deploy_endpoint(app)
-
     return app
 
 
@@ -341,43 +326,6 @@ def _register_prompt_endpoints(
         return {"deleted": True}
 
     app.include_router(router)
-
-
-# ---------------------------------------------------------------------------
-# deploy endpoint
-# ---------------------------------------------------------------------------
-
-
-def _register_deploy_endpoint(app: FastAPI) -> None:
-    """POST /api/deploy — writes a trigger file, returns {"status": "ok"}.
-
-    Orchestration happens on the host via systemd (.path watches the file,
-    .service fires deploy.sh). The endpoint itself is ~instant: auth
-    check, write timestamp, return. No Popen, no sleep, no race.
-    """
-    deploy_token = os.environ.get("DEPLOY_TOKEN", "").strip()
-    deploy_trigger = os.environ.get("DEPLOY_TRIGGER", "/opt/app/.deploy-trigger")
-
-    @app.post("/api/deploy")
-    def deploy(authorization: str = Header(default="")) -> dict[str, str]:
-        if not deploy_token:
-            raise HTTPException(status_code=503, detail="DEPLOY_TOKEN not configured")
-        if not _bearer_matches(authorization, deploy_token):
-            raise HTTPException(status_code=401, detail="Invalid deploy token")
-
-        try:
-            Path(deploy_trigger).write_text(
-                f"{datetime.now(UTC).isoformat()}\n", encoding="utf-8"
-            )
-        except OSError as exc:
-            logger.exception("could not write deploy trigger")
-            raise HTTPException(
-                status_code=500, detail=f"trigger write failed: {exc}"
-            ) from exc
-
-        logger.info("deploy trigger written to %s", deploy_trigger)
-        # Response shape: n8n-compatible check `$json.status === "ok"`.
-        return {"status": "ok", "action": "triggered", "trigger": deploy_trigger}
 
 
 async def _stream_agent(

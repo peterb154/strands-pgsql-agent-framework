@@ -124,18 +124,17 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# systemd units for the /api/deploy webhook
+# systemd units for polling auto-deploy
 # ---------------------------------------------------------------------------
 # OPTIONAL. Only runs if ./systemd/*.in templates are present in the agent
-# repo. The agent container's /api/deploy endpoint (enabled via
-# make_app(deploy=True)) writes a trigger file on the host. A .path unit
-# watches it, fires a .service unit that runs deploy.sh — on the HOST,
-# not inside the container. That way docker can rebuild the agent without
-# killing the orchestrator.
+# repo. <agent>-autodeploy.timer runs deploy/autodeploy.sh every 2 minutes;
+# if origin/main moved, it pulls and rebuilds the stack. It runs on the
+# HOST, not inside the container, so docker can rebuild the agent without
+# killing the deployer. Nothing listens: no webhook, no token.
 #
 # Template vars: @AGENT@ gets the basename of the agent repo dir, @DIR@
 # gets the absolute path. So two agents on the same host get distinct
-# unit names (e.g. camping-db-deploy.path vs mealie-deploy.path).
+# unit names (e.g. camping-db-autodeploy.timer vs mealie-autodeploy.timer).
 install_deploy_units() {
     local here agent
     here="$(dirname "$(readlink -f "$0")")"
@@ -151,8 +150,8 @@ install_deploy_units() {
         [ -e "$template" ] || continue
         local out_name
         out_name="$(basename "$template" .in)"
-        # strands-pg-deploy.{path,service} -> {agent}-deploy.{path,service}
-        out_name="${out_name/strands-pg-deploy/${agent}-deploy}"
+        # strands-pg-autodeploy.{service,timer} -> {agent}-autodeploy.{service,timer}
+        out_name="${out_name/strands-pg-/${agent}-}"
         local out_path="/etc/systemd/system/$out_name"
 
         log "installing $out_path (from template $(basename "$template"))"
@@ -162,10 +161,11 @@ install_deploy_units() {
 
     if [ "$installed" = true ]; then
         systemctl daemon-reload
-        # The .path unit triggers its matching .service. Enable the .path.
-        if [ -f "/etc/systemd/system/${agent}-deploy.path" ]; then
-            systemctl enable --now "${agent}-deploy.path"
-            log "${agent}-deploy.path enabled"
+        # Enable but don't start: before .env exists, a deploy would fail.
+        # main() prints the start command as a next step.
+        if [ -f "/etc/systemd/system/${agent}-autodeploy.timer" ]; then
+            systemctl enable "${agent}-autodeploy.timer"
+            log "${agent}-autodeploy.timer enabled (not started)"
         fi
     fi
 }
@@ -189,7 +189,7 @@ main() {
     log "done. next steps:"
     log "  cd $(dirname "$(readlink -f "$0")")"
     log "  cp .env.example .env  # edit AWS keys, model ID, etc."
-    log "  docker compose up -d --build"
+    log "  systemctl start $(basename "$(dirname "$(readlink -f "$0")")")-autodeploy.timer  # first run builds the stack, then polls origin/main"
 }
 
 main "$@"

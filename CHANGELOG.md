@@ -1,6 +1,49 @@
 # CHANGELOG
 
 
+## v0.11.0 (2026-12-16)
+
+### Documentation
+
+- Title README with the repo name
+  ([`c3e4ec9`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/c3e4ec90d367be13dd78ce2855af1ed19acedb84))
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+- **deploy**: Replace the /api/deploy webhook with polling auto-deploy
+  ([#9](https://github.com/peterb154/strands-pgsql-agent-framework/pull/9),
+  [`101ac18`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/101ac184026093d2f67f73dd65747679f9c52f45))
+
+The agent template now ships deploy/autodeploy.sh plus strands-pg-autodeploy.{service,timer}.in: a
+  host-side timer polls origin/main every 2 minutes and rebuilds the stack when it moved (state
+  file, ff-only merge, image and build-cache prune, TimeoutStartSec=20min). bootstrap-lxc.sh
+  installs and enables the timer; it is started once .env is in place. Nothing listens and no token
+  is needed.
+
+Removed: make_app(deploy=...), POST /api/deploy, deploy.sh and the
+  strands-pg-deploy.{path,service}.in trigger-file units.
+
+BREAKING CHANGE: make_app() no longer accepts deploy=; passing it raises TypeError, and POST
+  /api/deploy is gone. Drop the argument, remove DEPLOY_TOKEN/DEPLOY_TRIGGER and the
+  <agent>-deploy.{path,service} units, and install the autodeploy units from the template (README
+  "Deploy architecture").
+
+Refs #8
+
+Claude-Session: https://claude.ai/code/session_01A1dEjPCWD8QTuoh7pkoVdq
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Breaking Changes
+
+- **deploy**: Make_app() no longer accepts deploy=; passing it raises TypeError, and POST
+  /api/deploy is gone. Drop the argument, remove DEPLOY_TOKEN/DEPLOY_TRIGGER and the
+  <agent>-deploy.{path,service} units, and install the autodeploy units from the template (README
+  "Deploy architecture").
+
+
 ## v0.10.0 (2026-11-29)
 
 ### Documentation
