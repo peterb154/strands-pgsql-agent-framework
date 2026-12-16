@@ -8,13 +8,15 @@ or rebuild per request; default behavior caches in-process.
 
 from __future__ import annotations
 
+import hmac
 import inspect
 import logging
+import os
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -108,7 +110,12 @@ def make_app(
     ``prompt_store``: if provided, /prompts endpoints are registered and the
     agent factory is dropped from the cache whenever a prompt changes (so the
     next request builds a fresh agent with the updated prompt). If None, no
-    /prompts endpoints are registered.
+    /prompts endpoints are registered. The endpoints need
+    ``Authorization: Bearer $PROMPTS_ADMIN_TOKEN``; if that env var is unset
+    they are not registered at all (fail closed).
+
+    ``/docs``, ``/redoc`` and ``/openapi.json`` are off unless
+    ``STRANDS_PG_DOCS=1``.
 
     ``auth_verifier``: opt-in per-request auth for ``/chat`` and
     ``/chat/stream``. A callable ``(token: str) -> dict | None``:
@@ -127,7 +134,13 @@ def make_app(
     and returns ``{session_id, email, user_id, group_id, household_id}``
     which build_agent uses for per-household memory namespacing.
     """
-    app = FastAPI(title=title)
+    docs = os.environ.get("STRANDS_PG_DOCS") == "1"
+    app = FastAPI(
+        title=title,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     agents: dict[str, Any] = {}
 
     # Introspect once: does agent_factory accept context=? Most camping-db-era
@@ -252,33 +265,67 @@ def make_app(
         )
 
     if prompt_store is not None:
-
-        @app.get("/prompts", response_model=list[PromptOut])
-        def list_prompts() -> list[PromptOut]:
-            return [PromptOut(name=p.name, body=p.body) for p in prompt_store.list()]
-
-        @app.get("/prompts/{name}", response_model=PromptOut)
-        def get_prompt(name: str) -> PromptOut:
-            p = prompt_store.get(name)
-            if p is None:
-                raise HTTPException(status_code=404, detail=f"prompt {name!r} not found")
-            return PromptOut(name=p.name, body=p.body)
-
-        @app.put("/prompts/{name}", response_model=PromptOut)
-        def put_prompt(name: str, req: PromptBody) -> PromptOut:
-            p = prompt_store.put(name, req.body)
-            invalidate_agents()
-            return PromptOut(name=p.name, body=p.body)
-
-        @app.delete("/prompts/{name}")
-        def delete_prompt(name: str) -> dict[str, bool]:
-            ok = prompt_store.delete(name)
-            if not ok:
-                raise HTTPException(status_code=404, detail=f"prompt {name!r} not found")
-            invalidate_agents()
-            return {"deleted": True}
+        _register_prompt_endpoints(app, prompt_store, invalidate_agents)
 
     return app
+
+
+def _bearer_matches(authorization: str, token: str) -> bool:
+    """Constant-time check of an ``Authorization`` header against ``Bearer <token>``."""
+    return hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode())
+
+
+# ---------------------------------------------------------------------------
+# prompt endpoints
+# ---------------------------------------------------------------------------
+
+
+def _register_prompt_endpoints(
+    app: FastAPI, prompt_store: PgPromptStore, invalidate_agents: Callable[[], None]
+) -> None:
+    """GET/PUT/DELETE /prompts, behind ``PROMPTS_ADMIN_TOKEN``.
+
+    Whoever can PUT a prompt rewrites the agent's instructions for every user,
+    so these are admin routes. No token configured means no routes, not open
+    routes: an app that forgets the env var must not end up public.
+    """
+    admin_token = os.environ.get("PROMPTS_ADMIN_TOKEN", "").strip()
+    if not admin_token:
+        logger.warning("PROMPTS_ADMIN_TOKEN not set: /prompts endpoints are disabled")
+        return
+
+    def require_admin(authorization: str = Header(default="")) -> None:
+        if not _bearer_matches(authorization, admin_token):
+            raise HTTPException(status_code=401, detail="Invalid prompts admin token")
+
+    router = APIRouter(dependencies=[Depends(require_admin)])
+
+    @router.get("/prompts", response_model=list[PromptOut])
+    def list_prompts() -> list[PromptOut]:
+        return [PromptOut(name=p.name, body=p.body) for p in prompt_store.list()]
+
+    @router.get("/prompts/{name}", response_model=PromptOut)
+    def get_prompt(name: str) -> PromptOut:
+        p = prompt_store.get(name)
+        if p is None:
+            raise HTTPException(status_code=404, detail=f"prompt {name!r} not found")
+        return PromptOut(name=p.name, body=p.body)
+
+    @router.put("/prompts/{name}", response_model=PromptOut)
+    def put_prompt(name: str, req: PromptBody) -> PromptOut:
+        p = prompt_store.put(name, req.body)
+        invalidate_agents()
+        return PromptOut(name=p.name, body=p.body)
+
+    @router.delete("/prompts/{name}")
+    def delete_prompt(name: str) -> dict[str, bool]:
+        ok = prompt_store.delete(name)
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"prompt {name!r} not found")
+        invalidate_agents()
+        return {"deleted": True}
+
+    app.include_router(router)
 
 
 async def _stream_agent(

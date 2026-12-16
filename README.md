@@ -178,7 +178,10 @@ sequenceDiagram
 
 - `make_app(agent_factory)` — a FastAPI factory with `/health`, `/chat`, and
   optional `/prompts` endpoints. Convenience, not essence. Skip it if you have
-  your own HTTP layer. An opt-in email feature:
+  your own HTTP layer. `/prompts` needs `Authorization: Bearer
+  $PROMPTS_ADMIN_TOKEN` and isn't registered at all without that env var;
+  `/docs` and `/openapi.json` are off unless `STRANDS_PG_DOCS=1`. An opt-in
+  email feature:
     - `from strands_pg.agentmail import attach_email_webhook` — adds a
       `POST /api/webhook/email` handler with allowlist + echo-loop guards
       + prompt-injection for reply-via-MCP. See "Email agents" below.
