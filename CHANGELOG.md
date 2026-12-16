@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v0.12.1 (2026-12-16)
+
+### Bug Fixes
+
+- **db**: Pin the pgvector base image to Debian trixie
+  ([#13](https://github.com/peterb154/strands-pgsql-agent-framework/pull/13),
+  [`4a053d6`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/4a053d62fd62b209adf88c326dd3fbbd385b1677))
+
+The floating pg17 tag moved bookworm -> trixie under the existing volume and changed glibc's
+  collation version. Pin it so the next Debian move can't silently invalidate text indexes.
+
+Refs #12
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
 ## v0.12.0 (2026-12-16)
 
 ### Bug Fixes
