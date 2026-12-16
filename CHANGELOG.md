@@ -1,6 +1,49 @@
 # CHANGELOG
 
 
+## v0.12.0 (2026-12-16)
+
+### Bug Fixes
+
+- **api**: Require PROMPTS_ADMIN_TOKEN on /prompts and hide /docs
+  ([#11](https://github.com/peterb154/strands-pgsql-agent-framework/pull/11),
+  [`6b4e809`](https://github.com/peterb154/strands-pgsql-agent-framework/commit/6b4e8093449c175ac2bcffada6169d06323ab01d))
+
+* fix(api)!: require PROMPTS_ADMIN_TOKEN on /prompts and hide /docs
+
+The /prompts routes had no auth, so anyone who could reach an agent could read or rewrite its system
+  prompts. mealie-agent is public by design, and GET /prompts returned 200 from the internet.
+
+- /prompts routes need Authorization: Bearer $PROMPTS_ADMIN_TOKEN (401 otherwise); with no token
+  configured they are not registered at all - /docs, /redoc and /openapi.json are off unless
+  STRANDS_PG_DOCS=1 - deploy token check uses hmac.compare_digest - strands-pg-chat sends the token
+  from the env
+
+BREAKING CHANGE: make_app(prompt_store=...) no longer registers /prompts unless PROMPTS_ADMIN_TOKEN
+  is set, and callers must send it as a bearer token. /docs and /openapi.json are no longer served
+  by default; set STRANDS_PG_DOCS=1 to get them back.
+
+Refs #10
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+* fix(api): treat a blank admin or deploy token as unset
+
+A whitespace-only PROMPTS_ADMIN_TOKEN registered the routes and accepted "Bearer <spaces>". Strip
+  the tokens so blank means off; document the token in the agent template README. Also tighten the
+  no-routes test.
+
+---------
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Breaking Changes
+
+- **api**: Make_app(prompt_store=...) no longer registers /prompts unless PROMPTS_ADMIN_TOKEN is
+  set, and callers must send it as a bearer token. /docs and /openapi.json are no longer served by
+  default; set STRANDS_PG_DOCS=1 to get them back.
+
+
 ## v0.11.0 (2026-12-16)
 
 ### Documentation
