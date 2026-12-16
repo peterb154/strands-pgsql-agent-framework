@@ -48,7 +48,8 @@ commit it alongside the rest.
 - **`tools/`** — where your domain tools go. Strands `@tool`-decorated
   functions. Import them in `app.py` and add to `tools=[...]`.
 - **`prompts/`** — `soul.md` + `rules.md` get seeded into the DB on first
-  boot. Edit there or live via `PUT /prompts/{name}`.
+  boot. Edit there or live via `PUT /prompts/{name}` with
+  `Authorization: Bearer $PROMPTS_ADMIN_TOKEN` (the routes are off without it).
 - **`Dockerfile`**, **`docker-compose.yml`**, **`entrypoint.sh`** — your
   container stack. Edit freely.
 - **`db/Dockerfile`** — Postgres 17 + pgvector + PostGIS.
